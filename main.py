@@ -23,7 +23,7 @@ from elevation import (needs_elevation_confirm, _elevated_register, _elevated_pr
     get_project_root, is_sandboxed_path)
 from chrome import is_chrome_cdp_alive, launch_chrome_process, restart_browser
 
-os.makedirs("projects", exist_ok=True)
+paths.ensure_dirs()
 
 def build_system_prompt(provider):
     """The system prompt is the same for every provider. Sub-agent text and
@@ -76,7 +76,7 @@ def _start_subagents(main_profile_dir):
     from subagents.manager import Manager
     from subagents.factory import SubFactory
     from subagents.finishline import make_printer
-    work_root = os.path.join(os.path.expanduser("~/gemini_local_agent"), "subagents_work")
+    work_root = os.path.join(paths.DATA_DIR, "subagents_work")
     def _profiles():
         return [p for p in get_all_available_profiles() if p != main_profile_dir]
     factory = SubFactory(work_root, profiles=_profiles)
@@ -115,8 +115,13 @@ def _run_subagent_tool(mgr, tool, params):
 def main():
     dlog.init()
     dlog.log("INIT", "BigFish CLI started")
-    active_provider = load_cli_config().get("last_active_provider", "gemini")
-    # CLI override: `python3 main.py --provider deepseek` forces the starting provider.
+    try:
+        dlog.start_watchdog()
+    except Exception:
+        pass
+    active_provider = load_cli_config().get("last_active_provider", "deepseek")
+    # CLI override: `python3 main.py --provider claude` forces the starting provider
+    # (used by the `bfc` launcher to boot directly into Claude mode).
     if "--provider" in sys.argv:
         try:
             _pi = sys.argv.index("--provider")
@@ -141,6 +146,7 @@ def main():
     current_active_profile_dir = "Default"  # Initialize early to prevent UnboundLocalError in finally block
     last_ctrl_c_time = 0  # Sequential click timer for force-exit
     pending_auto_prompt = None  # Holds auto-continuation prompt for post-transfer states
+    import imageread as _imgread; import skills_cmd as _sk0; active_skills = _sk0.ACTIVE  # skills turned on with /skill (shared with tab completion); sent once after a transfer
     pending_elevated = {}  # command_id -> {command, cwd, created, kind} awaiting confirm_command
     force_session_update = False  # Triggers dynamic session profile overwrite on launches following a transfer
     pending_transfer = None # set after a transfer; the old session record is kept until it is confirmed
@@ -211,7 +217,7 @@ def main():
             )
             if profile_mismatch:
                 # Profile mismatch on running Chrome - restart with the target profile
-                with ui.get_spinner(f"🔄 Switching Chrome to {profile_label_for_dir(current_active_profile_dir)} [{loaded_email}]..."):
+                with ui.get_spinner(f"Switching Chrome to {profile_label_for_dir(current_active_profile_dir)} [{loaded_email}]..."):
                     chrome_process, controller = restart_browser(None, controller, current_active_profile_dir, url=initial_url, provider=active_provider)
 
         # Only kill and restart Chrome if we couldn't connect to an existing instance
@@ -308,6 +314,9 @@ def main():
                     elif cmd == '/remind':
                         ui.show_status("📝 Injecting System Prompt Reminder into the chat...")
                         user_input = f"SYSTEM REMINDER - Please read and acknowledge your core operational instructions:\n\n{build_system_prompt(active_provider)}"
+                        # /remind [message]: anything typed after the command is sent together with the reminder
+                        if arg.strip():
+                            user_input += "\n\nUser message: " + arg.strip()
                     elif cmd in ('/autotransfer', '/auto-transfer'):
                         AUTO_TRANSFER_ON_RATE_LIMIT = not AUTO_TRANSFER_ON_RATE_LIMIT
                         save_cli_config({"auto_transfer_on_rate_limit": AUTO_TRANSFER_ON_RATE_LIMIT})
@@ -392,7 +401,7 @@ def main():
                             ui.show_error(f"Failed to rename session: {e}")
                         continue
                     elif cmd == '/new':
-                        carry_context = "--carry" in user_input.lower()
+                        carry_context = False  # /new --carry removed: /transfer and /fork do this
                         context_dump = ""
                         transfer_file = os.path.join(AI_CWD, ".context_transfer.txt")
                         
@@ -430,13 +439,14 @@ def main():
                         target_model = arg.strip().lower() if arg else ""
                         available_adapters = adapters.list_available_adapters()
                         if not target_model:
-                            # Cycle through providers: gemini -> deepseek -> gemini
+                            # Cycle through providers: deepseek -> gemini -> claude -> deepseek
                             target_model = adapters.get_next_provider(active_provider)
                         elif target_model not in available_adapters:
                             if target_model in ("d", "ds", "deep-seek", "deepseek"): target_model = "deepseek"
                             elif target_model in ("g", "google", "ai_studio", "aistudio", "gemini"): target_model = "gemini"
+                            elif target_model in ("c", "anthropic", "claude-ai", "claude.ai", "claude"): target_model = "claude"
                             else:
-                                ui.show_error(f"Unknown model '{arg}'. Use: g (gemini), d (deepseek). Available: {', '.join(available_adapters)}")
+                                ui.show_error(f"Unknown model '{arg}'. Use: d (deepseek), g (gemini), c (claude). Available: {', '.join(available_adapters)}")
                                 continue
 
                         if target_model == active_provider:
@@ -543,6 +553,8 @@ def main():
                                 ui.reprint_history(chat_history)
                         else:
                             os.system('cls' if os.name == 'nt' else 'clear'); ui.show_header(adapters.get_adapter(active_provider).display_name)
+                            if chat_history:
+                                ui.reprint_history(chat_history)
                         continue
                     elif cmd == '/next':
                         target_adapter = adapters.get_adapter(active_provider)
@@ -559,7 +571,7 @@ def main():
                             if _sel and _sel in available_profiles:
                                 next_profile_dir = _sel
                             else:
-                                ui.show_error(f"Invalid profile selector '{arg}'. Use an account number from 1 to {len(available_profiles)}, for example /transfer 13.")
+                                ui.show_error(f"Invalid profile selector '{arg}'. Use an account number from 1 to {len(available_profiles)}, for example /next 13.")
                                 continue
                         else:
                             try:
@@ -595,7 +607,51 @@ def main():
                         ui.show_header(target_adapter.display_name)
                         ui.show_status(f"✔ Switched to {profile_label_for_dir(current_active_profile_dir)} ({target_adapter.display_name}).")
                         continue
-                    elif cmd == '/transfer':
+                    elif cmd == '/skill':
+                        import skills_cmd
+                        _act, _sname, _sprompt = skills_cmd.parse_skill_args(arg)
+                        if _act == 'list':
+                            _names = skills_cmd.list_skills()
+                            ui.show_skill_list([(_n, skills_cmd.describe(_n), _n in active_skills) for _n in _names])
+                            continue
+                        if _act == 'show':
+                            if not _sname:
+                                ui.show_error("Use /skill view NAME. Tab completes the names.")
+                            else:
+                                _t = skills_cmd.read_skill(_sname)
+                                if _t is None:
+                                    ui.show_error(f"Unknown skill '{_sname}'. Use /skill to list.")
+                                else:
+                                    ui.show_skill_contents(_sname, _t)
+                            continue
+                        if _act in ('on', 'off'):
+                            if _act == 'on':
+                                if skills_cmd.read_skill(_sname) is None:
+                                    ui.show_error(f"Unknown skill '{_sname}'. Use /skill list.")
+                                elif _sname not in active_skills:
+                                    active_skills.append(_sname)
+                                    ui.show_status(f"Skill '{_sname}' is on. Its text is sent once after the next transfer.")
+                            else:
+                                if _sname in active_skills:
+                                    active_skills.remove(_sname)
+                                    ui.show_status(f"Skill '{_sname}' is off.")
+                                else:
+                                    ui.show_error(f"Skill '{_sname}' is not on.")
+                            continue
+                        _stext = skills_cmd.read_skill(_sname)
+                        if _stext is None:
+                            ui.show_error(f"Unknown skill '{_sname}'. Use /skill list.")
+                            continue
+                        _warn = skills_cmd.size_warning(_stext)
+                        if _warn:
+                            ui.show_status(_warn)
+                        if _sname not in active_skills:
+                            active_skills.append(_sname)
+                        if not _sprompt:
+                            _sprompt = "Read this skill and follow it for the rest of this session. Reply with one short line."
+                        pending_auto_prompt = skills_cmd.build_skill_prompt(_sname, _stext, _sprompt)
+                        continue
+                    elif cmd in ('/transfer', '/fork'):
                         target_adapter = adapters.get_adapter(active_provider)
                         target_provider_url = target_adapter.default_url
 
@@ -625,22 +681,27 @@ def main():
                             
                         next_profile_dir = None
                         
-                        # Handle specific profile target argument (like /transfer 3)
-                        if arg:
-                            _sel = profile_ids.resolve(arg, get_chrome_user_data_dir())
+                        # Handle /transfer [N] [prompt] and /fork [N] [prompt]: a leading number picks the account, the rest is the prompt
+                        _tparts = arg.split(None, 1)
+                        _tsel = _tparts[0] if (_tparts and _tparts[0].isdigit()) else ""
+                        if _tsel:
+                            _tprompt = _tparts[1].strip() if len(_tparts) > 1 else ""
+                        else:
+                            _tprompt = arg.strip()
+                        if _tsel:
+                            _sel = profile_ids.resolve(_tsel, get_chrome_user_data_dir())
                             if _sel and _sel in available_profiles:
                                 next_profile_dir = _sel
                             else:
-                                ui.show_error(f"Invalid profile selector '{arg}'. Use an account number from 1 to {len(available_profiles)}, for example /transfer 13.")
+                                ui.show_error(f"Invalid profile selector '{_tsel}'. Use an account number from 1 to {len(available_profiles)}, for example {cmd} 13.")
                                 continue
                         else:
                             # Intelligent Least-Used Transfer Routing
                             usage_summary = tokens.get_profiles_usage_summary(available_profiles, provider=active_provider)
-                            next_profile_dir = tokens.pick_transfer_target(available_profiles, current_active_profile_dir, provider=active_provider)
+                            next_profile_dir = tokens.get_least_used_profile(available_profiles, current_active_profile_dir, provider=active_provider)
                             if not next_profile_dir:
-                                ui.show_error("No other usable profile to transfer to (the others are signed out or rate limited). Pass a number to force one, e.g. /transfer 2.")
-                                continue
-                            ui.show_profile_usage_analysis(usage_summary, next_profile_dir)
+                                next_profile_dir = available_profiles[0]
+                            ui.show_profile_usage_analysis(usage_summary, next_profile_dir, provider=active_provider)
                             
                         # Resolve display index for logging
                         try:
@@ -652,6 +713,14 @@ def main():
                         chrome_process, controller = restart_browser(chrome_process, controller, next_profile_dir, url=target_provider_url, provider=active_provider)
                         current_active_profile_dir = next_profile_dir
                         
+                        # /fork: copy the saved session to fork-<name> and continue on the copy; the original file is never changed
+                        if cmd == '/fork':
+                            _fork_name = session.fork_session(current_session_file) if current_session_file else None
+                            current_session_file = _fork_name
+                            if _fork_name:
+                                ui.show_status(f"Forked session to {_fork_name}. The original session is unchanged.")
+                            else:
+                                ui.show_status("Fork: no saved session to copy yet, a new session record will be created. The original is unchanged.")
                         # Reset chat states but PRESERVE current_session_file and first_prompt to inherit in-place
                         is_new_chat = True
                         chat_history = list()
@@ -663,6 +732,20 @@ def main():
                         # Queue an automatic continuation turn instructing the model to inspect code first
                         pending_auto_prompt = "Please review the transferred context blueprint above. First, read and inspect the relevant code files to ground yourself in the actual codebase state on disk. Then, continue your work toward the active objective using strict XML message and tool formatting."
                         
+                        # Append the user's own instruction from /transfer or /fork so the new model has a clear task
+                        if _tprompt:
+                            pending_auto_prompt += "\n\nUser instruction: " + _tprompt
+                        if active_skills:
+                            try:
+                                import skills_cmd
+                                for _g in skills_cmd.missing_skills(active_skills):
+                                    active_skills.remove(_g)
+                                    ui.show_error(f"Skill '{_g}' is missing and was turned off. It is not sent.")
+                                _blk = skills_cmd.skills_block(active_skills)
+                                if _blk:
+                                    pending_auto_prompt = _blk + "\n\n" + pending_auto_prompt
+                            except Exception as _se:
+                                ui.show_error(f"Skills were not sent: {_se}")
                         # Force session profile and URL overwrite on the very next startup turn auto-save
                         force_session_update = True
                         pending_transfer = [0] # old session record is kept until this transfer is confirmed
@@ -734,6 +817,7 @@ def main():
                 if is_valid_save_state and force_session_update and pending_transfer is None:
                     force_session_update = False
 
+                _imgread.reset()
                 _clean_input, _attach_paths = attachments.extract(user_input)
                 if _attach_paths:
                     user_input = _clean_input or "Please look at the attached file(s)."
@@ -744,8 +828,8 @@ def main():
                     is_new_chat = False
                     carried_history_str = ""
                     deepseek_sys_injected = True
-                elif active_provider == "deepseek" and not deepseek_sys_injected:
-                    # DeepSeek has no persistent system prompt slot — inject once per conversation.
+                elif active_provider in ("deepseek", "claude") and not deepseek_sys_injected:
+                    # DeepSeek and Claude have no persistent system prompt slot — inject once per conversation.
                     # On resumed sessions (bf restart), this fires on the FIRST turn.
                     # Flag is only set to True AFTER a successful send (see below), so if send
                     # fails the next turn will retry the injection automatically.
@@ -804,7 +888,7 @@ def main():
                                 continue
 
                             # Auto-transfer is OPT-IN. Default off: just keep
-                            # waiting — the model often just needs more time, and
+                            # waiting — Claude often just needs more time, and
                             # a false positive should never switch profiles.
                             if not AUTO_TRANSFER_ON_RATE_LIMIT:
                                 # Safety net only. browser.py already keeps
@@ -863,13 +947,12 @@ def main():
                             except Exception as _e:
                                 dlog.log("RATE", f"mark_rate_limited failed: {_e}")
 
-                            next_profile_dir = tokens.pick_transfer_target(available_profiles, current_active_profile_dir, provider=active_provider)
+                            next_profile_dir = tokens.get_least_used_profile(available_profiles, current_active_profile_dir, provider=active_provider)
                             if not next_profile_dir:
-                                ui.show_error("No other usable profile to transfer to (the others are signed out or rate limited). Stopped. Try again after a limit resets.")
-                                break
+                                next_profile_dir = [p for p in available_profiles if p != current_active_profile_dir][0] if len(available_profiles) > 1 else available_profiles[0]
                                 
                             usage_summary = tokens.get_profiles_usage_summary(available_profiles, provider=active_provider)
-                            ui.show_profile_usage_analysis(usage_summary, next_profile_dir)
+                            ui.show_profile_usage_analysis(usage_summary, next_profile_dir, provider=active_provider)
                             
                             try:
                                 disp_num = available_profiles.index(next_profile_dir) + 1
@@ -988,7 +1071,7 @@ def main():
                             continue
                         
                         # Successful parse — mark provider system prompt as delivered for this conversation
-                        if active_provider == "deepseek" and not deepseek_sys_injected:
+                        if active_provider in ("deepseek", "claude") and not deepseek_sys_injected:
                             deepseek_sys_injected = True
                         
                         if not isinstance(actions, list): actions = [actions]
@@ -1089,7 +1172,7 @@ def main():
                                     s_term = params.get('search_term') or params.get('search')
                                     surr = int(params.get('surrounding_lines')) if params.get('surrounding_lines') else 3
                                     r_all = str(params.get('read_all', '')).strip().lower() == 'true'
-                                    tool_output = tools.read_file(abs_path, s_line, e_line, s_term, surr, read_all=r_all)
+                                    tool_output = _imgread.attach(abs_path, controller) if _imgread.looks_like_image(abs_path) else tools.read_file(abs_path, s_line, e_line, s_term, surr, read_all=r_all)
                                     ui.show_file_read(abs_path, tool_output)
                                 elif tool == 'write_file':
                                     content_val = params.get('content')

@@ -1,0 +1,30 @@
+#!/bin/bash
+# restore-known-good - roll the Python code back to the last snapshot that passed selfcheck.py.
+# Works without the CLI or its prompt. Current files are saved to backups/pre_restore_<time>/ first.
+DIR="${BIGFISH_ROOT:-$( cd "$( dirname "${BASH_SOURCE[0]}" )/.." &> /dev/null && pwd )}"
+SNAP="$DIR/tools/known_good"
+
+if [ ! -d "$SNAP" ]; then
+    echo "restore-known-good: no snapshot at $SNAP (one is created after a clean startup)." >&2
+    exit 1
+fi
+
+STAMP="$(date +%Y%m%d_%H%M%S)"
+SAVE="$DIR/backups/pre_restore_$STAMP"
+mkdir -p "$SAVE"
+
+count=0
+while IFS= read -r f; do
+    rel="${f#./}"
+    if [ -f "$DIR/$rel" ]; then
+        mkdir -p "$SAVE/$(dirname "$rel")"
+        cp -p "$DIR/$rel" "$SAVE/$rel"
+    fi
+    mkdir -p "$DIR/$(dirname "$rel")"
+    cp -p "$SNAP/$rel" "$DIR/$rel"
+    count=$((count + 1))
+done < <(cd "$SNAP" && find . -name '*.py' -type f | sort)
+
+echo "restore-known-good: restored $count files from known_good/."
+echo "Previous versions were saved to: $SAVE"
+echo "Start the CLI again with ./start-agent (add --skip-check to bypass the startup check)."

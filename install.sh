@@ -5,16 +5,15 @@ set -euo pipefail
 command -v apt-get >/dev/null || { echo "This installer needs a Debian or Ubuntu based system."; exit 1; }
 D="${BIGFISH_DIR:-/opt/bigfish}"
 U="${SUDO_USER:-root}"
-H="$(getent passwd "$U" | cut -d: -f6)"
 REPO="Success009/BigFish-cli"
 
 echo "[1/5] System packages"
 need=""
-for c in python3 pip3 curl xclip wl-paste wmctrl xprop ffmpeg paplay aplay; do command -v "$c" >/dev/null || need=1; done
+for c in python3 pip3 curl xclip wl-paste wmctrl xprop xdotool ffmpeg paplay aplay; do command -v "$c" >/dev/null || need=1; done
 python3 -c "import venv, ensurepip" 2>/dev/null || need=1
 if [ -n "$need" ]; then
   apt-get update -qq
-  apt-get install -y -qq python3 python3-venv python3-pip curl ca-certificates xclip wl-clipboard wmctrl x11-utils ffmpeg pulseaudio-utils alsa-utils
+  apt-get install -y -qq python3 python3-venv python3-pip curl ca-certificates xclip wl-clipboard wmctrl xdotool x11-utils ffmpeg pulseaudio-utils alsa-utils
 fi
 
 echo "[2/5] Google Chrome"
@@ -27,13 +26,17 @@ fi
 
 echo "[3/5] Big Fish code"
 mkdir -p "$D"
+# remove folders from the old flat layout; user data (data, projects, venv, ~) is never touched
+for old in interface web agent adapters subagents tests selfcheck.py restore-known-good run_tests.py requirements.txt known_good; do rm -rf "$D/$old"; done
 curl -fsSL "https://github.com/$REPO/archive/refs/heads/main.tar.gz" | tar -xz -C "$D" --strip-components=1
+mkdir -p "$D/skills" "$D/projects" "$D/docs" "$D/backups" "$D/data"
+chmod 755 "$D/start-agent"
 
 echo "[4/5] Python packages"
 [ -d "$D/venv" ] || python3 -m venv "$D/venv"
-S="$D/venv/.req-$(md5sum "$D/requirements.txt" | cut -d' ' -f1)"
+S="$D/venv/.req-$(md5sum "$D/tools/requirements.txt" | cut -d' ' -f1)"
 if [ ! -f "$S" ]; then
-  "$D/venv/bin/pip" install -q -U -r "$D/requirements.txt"
+  "$D/venv/bin/pip" install -q -U -r "$D/tools/requirements.txt"
   rm -f "$D"/venv/.req-*
   touch "$S"
 fi
@@ -48,8 +51,7 @@ V=https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_GB/jenny_dioc
 [ -f "$A/models/jenny.onnx" ] || curl -fsSL -o "$A/models/jenny.onnx" "$V.onnx"
 [ -f "$A/models/jenny.onnx.json" ] || curl -fsSL -o "$A/models/jenny.onnx.json" "$V.onnx.json"
 
-printf '#!/bin/sh\nexec "%s/venv/bin/python3" "%s/main.py" "$@"\n' "$D" "$D" > /usr/local/bin/bf
+printf '#!/bin/sh\ncd "%s" && exec ./start-agent "$@"\n' "$D" > /usr/local/bin/bf
 chmod 755 /usr/local/bin/bf
-install -d -o "$U" -g "$U" "$H/gemini_local_agent"
 chown -R "$U":"$U" "$D"
 echo "Done. Type: bf"

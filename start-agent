@@ -11,6 +11,6 @@ source "$DIR/venv/bin/activate"
 # Run the main Python application
 # Startup self-check: compiles the code, runs the key tests, snapshots known_good/.
 # On failure it stops here; roll back with ./restore-known-good. Bypass with --skip-check.
-"$DIR/venv/bin/python3" "$DIR/selfcheck.py" "$@" || exit 1
+"$DIR/venv/bin/python3" "$DIR/tools/selfcheck.py" "$@" || exit 1
 
 exec "$DIR/venv/bin/python3" "$DIR/main.py" "$@"

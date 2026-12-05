@@ -1,5 +1,0 @@
-playwright
-rich
-prompt_toolkit
-nest_asyncio
-pyperclip

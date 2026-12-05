@@ -1,9 +1,14 @@
 __pycache__/
 *.pyc
 venv/
-known_good/
+tools/known_good/
 backups/
-sessions/
-logs/
+data/
+projects/
+docs/
 audio/
+~/
 .pytest_cache/
+.context_transfer.txt
+*.bak
+.bigfish_vault.json
