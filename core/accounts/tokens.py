@@ -107,11 +107,7 @@ def get_profile_email_from_local_state(profile_dir, user_data_dir=None):
     """
     if user_data_dir is None:
         import paths
-        sandbox_path = paths.CHROME_SANDBOX_DIR
-        if os.path.exists(sandbox_path):
-            user_data_dir = sandbox_path
-        else:
-            user_data_dir = os.path.expanduser("~/.config/google-chrome")
+        user_data_dir = paths.CHROME_SANDBOX_DIR
             
     local_state_path = os.path.join(user_data_dir, "Local State")
     try:

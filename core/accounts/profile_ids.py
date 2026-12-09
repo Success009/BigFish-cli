@@ -27,10 +27,9 @@ def chrome_user_data_dir():
     if os.name == "nt":
         return os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\User Data\BigFish")
     import paths
-    sandbox = paths.CHROME_SANDBOX_DIR
-    if os.path.exists(sandbox):
-        return os.path.abspath(sandbox)
-    return os.path.expanduser("~/.config/google-chrome")
+    # Always the project's own folder. Never fall back to the user's personal Chrome
+    # folder: Chrome 136+ refuses the debug port there and it would use their accounts.
+    return os.path.abspath(paths.CHROME_SANDBOX_DIR)
 
 
 def _info_cache(user_data_dir=None):
