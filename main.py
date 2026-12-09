@@ -1,5 +1,5 @@
 # main.py - Big Fish Core Logic (Self-Healing Multi-Agent Edition)
-import subprocess, os, signal, time, sys, re, json
+import subprocess, os, signal, time, sys, re, json, threading
 import paths  # noqa: sets up sub-folder imports
 import attachments
 import tools, ui, jobs, audio, tokens
@@ -157,7 +157,12 @@ def main():
     # Set to True only AFTER a successful response is received, so a failed send retries injection automatically.
     deepseek_sys_injected = False
     # DeepSeek has no persistent system prompt slot — inject on FIRST turn of every process run
-    AI_CWD = os.getcwd()
+    AI_CWD = paths.PROJECTS_DIR
+    try:
+        os.makedirs(AI_CWD, exist_ok=True)
+        os.chdir(AI_CWD)
+    except Exception:
+        AI_CWD = os.getcwd()
     
     try:
         # Determine the most recently modified active conversation matching active_provider to auto-resume
@@ -421,7 +426,9 @@ def main():
                             carried_history_str += f"=== PREVIOUS CHAT CONTEXT ===\n{context_dump}\n===========================\n\n"
                             
                         if not carried_history_str and not carry_context:
-                            AI_CWD = os.getcwd() 
+                            AI_CWD = paths.PROJECTS_DIR
+                            try: os.chdir(AI_CWD)
+                            except Exception: pass 
                             
                         controller.start_new_chat()
                         is_new_chat, current_session_file, first_prompt = True, None, None
@@ -436,38 +443,44 @@ def main():
                             ui.show_status(f"Started a fresh {adapters.get_adapter(active_provider).display_name} chat.")
                         continue
                     elif cmd in ('/model', '/agent'):
-                        target_model = arg.strip().lower() if arg else ""
+                        _parts = arg.strip().lower().split() if arg else []
+                        target_model = _parts[0] if _parts else ""
+                        _mode = _parts[1] if len(_parts) > 1 else "new"
                         available_adapters = adapters.list_available_adapters()
+                        if _mode not in ("new", "transfer"):
+                            ui.show_error("Usage: /model [name] [new|transfer]")
+                            continue
                         if not target_model:
                             # Cycle through providers: deepseek -> gemini -> claude -> deepseek
                             target_model = adapters.get_next_provider(active_provider)
                         elif target_model not in available_adapters:
                             if target_model in ("d", "ds", "deep-seek", "deepseek"): target_model = "deepseek"
                             elif target_model in ("g", "google", "ai_studio", "aistudio", "gemini"): target_model = "gemini"
-                            elif target_model in ("c", "anthropic", "claude-ai", "claude.ai", "claude"): target_model = "claude"
                             else:
-                                ui.show_error(f"Unknown model '{arg}'. Use: d (deepseek), g (gemini), c (claude). Available: {', '.join(available_adapters)}")
+                                ui.show_error(f"Unknown model '{arg}'. Use: d (deepseek), g (gemini). Available: {', '.join(available_adapters)}")
                                 continue
 
                         if target_model == active_provider:
-                            ui.show_status(f"ℹ Already using {adapters.get_adapter(active_provider).display_name}.")
+                            ui.show_status(f"Already using {adapters.get_adapter(active_provider).display_name}.")
                             continue
 
                         try: audio.stop_audio()
                         except Exception: pass
 
-                        ui.show_status(f"📝 Compiling Reasoning & Action Handover (RAH) packet for model switch...")
-                        transfer_content = compile_handover_packet(
-                            chat_history,
-                            get_all_available_profiles(),
-                            current_active_profile_dir,
-                            current_session_file=current_session_file,
-                            cumulative_history=cumulative_session_history
-                        )
-                        try:
-                            with open(os.path.join(AI_CWD, ".context_transfer.txt"), 'w', encoding='utf-8') as f:
-                                f.write(transfer_content)
-                        except Exception: pass
+                        transfer_content = ""
+                        if _mode == "transfer":
+                            ui.show_status("Compiling handover packet for model switch...")
+                            transfer_content = compile_handover_packet(
+                                chat_history,
+                                get_all_available_profiles(),
+                                current_active_profile_dir,
+                                current_session_file=current_session_file,
+                                cumulative_history=cumulative_session_history
+                            )
+                            try:
+                                with open(os.path.join(AI_CWD, ".context_transfer.txt"), 'w', encoding='utf-8') as f:
+                                    f.write(transfer_content)
+                            except Exception: pass
 
                         old_provider = active_provider
                         active_provider = target_model
@@ -475,20 +488,27 @@ def main():
                         new_adapter = adapters.get_adapter(active_provider)
                         target_url = new_adapter.default_url
 
-                        ui.show_status(f"🔄 Switching agent from {adapters.get_adapter(old_provider).display_name} to {new_adapter.display_name}...")
+                        ui.show_status(f"Switching agent from {adapters.get_adapter(old_provider).display_name} to {new_adapter.display_name}...")
                         with ui.get_spinner(f"Loading {new_adapter.display_name} ({target_url})..."):
                             chrome_process, controller = restart_browser(chrome_process, controller, current_active_profile_dir, url=target_url, provider=active_provider)
 
                         is_new_chat = True
                         chat_history = list()
-                        deepseek_sys_injected = False  # New conversation — re-inject system prompt on first turn
-                        carried_history_str = f"=== TRANSFERRED PROJECT CONTEXT ===\n{transfer_content}\n===================================\n\n"
-                        pending_auto_prompt = f"Please review the transferred context blueprint above. You are now running on {new_adapter.display_name}. First, read and inspect the relevant code files to ground yourself in the actual codebase state on disk. Then, continue your work toward the active objective using strict XML message and tool formatting."
-                        force_session_update = True
-                        pending_transfer = [0] # old session record is kept until this transfer is confirmed
+                        deepseek_sys_injected = False  # New conversation: re-inject system prompt on first turn
+                        if _mode == "transfer":
+                            carried_history_str = f"=== TRANSFERRED PROJECT CONTEXT ===\n{transfer_content}\n===================================\n\n"
+                            pending_auto_prompt = f"Please review the transferred context blueprint above. You are now running on {new_adapter.display_name}. First, read and inspect the relevant code files to ground yourself in the actual codebase state on disk. Then, continue your work toward the active objective using strict XML message and tool formatting."
+                            force_session_update = True
+                            pending_transfer = [0] # old session record is kept until this transfer is confirmed
+                        else:
+                            carried_history_str = ""
+                            current_session_file, first_prompt = None, None
+                            AI_CWD = paths.PROJECTS_DIR
+                            try: os.chdir(AI_CWD)
+                            except Exception: pass
                         os.system('cls' if os.name == 'nt' else 'clear')
                         ui.show_header(new_adapter.display_name)
-                        ui.show_status(f"✔ Switched active agent to {new_adapter.display_name} with context handover.")
+                        ui.show_status(f"Switched to {new_adapter.display_name}" + (" with context handover." if _mode == "transfer" else ": new chat."))
                         continue
                     elif cmd == '/resume':
                         res = session.resume_session()
@@ -1267,7 +1287,8 @@ def main():
                                         tool_output = _ws.web_search(query, params.get('level', 'summary'), fallback=lambda _q: tools.web_search(_q, num_res))
                                     except Exception:
                                         tool_output = tools.web_search(query, num_res)
-                                    ui.show_bash_output(f"Web Search: {query}", tool_output)
+                                    if str(tool_output).strip():
+                                        ui.show_bash_output(f"Web Search: {query}", tool_output)
                                 elif tool == 'load_skill':
                                     skill_name = params.get('skill', params.get('name', 'list'))
                                     tool_output = tools.load_skill(skill_name)
@@ -1279,6 +1300,8 @@ def main():
                                     tool_output = f"ERROR: Unknown tool '{tool}'."
                                     ui.show_error(tool_output)
 
+                                if tool == 'web_search' and not str(tool_output).strip():
+                                    continue   # answered together with the first web search of this reply
                                 feedback = get_tool_feedback(tool, tool_output)
                                 target_info = abs_path if abs_path else (cmd_str if tool in ['run_command', 'start_background_job'] else (query if tool == 'web_search' else ''))
                                 if target_info:
@@ -1371,6 +1394,15 @@ def main():
                     continue
     except BrowserClosedError: ui.show_error("Browser closed.")
     finally:
+        try: signal.signal(signal.SIGINT, signal.SIG_IGN)   # exiting: more Ctrl+C presses are ignored until cleanup ends
+        except Exception: pass
+        def _exit_watchdog():
+            # Cleanup (browser close, session save) can block; never let it keep the CLI alive past 8 seconds.
+            time.sleep(8.0)
+            try: sys.stdout.flush(); sys.stderr.flush()
+            except Exception: pass
+            os._exit(0)
+        threading.Thread(target=_exit_watchdog, daemon=True).start()
         if sub_mgr is not None:
             try: sub_mgr.disable_all()
             except (Exception, KeyboardInterrupt): pass
@@ -1427,4 +1459,7 @@ def main():
         ui.show_status("Cleanup complete.")
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass

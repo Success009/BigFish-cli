@@ -4,15 +4,14 @@ from typing import Dict, List, Optional
 from adapters.base import BaseWebAdapter
 from adapters.gemini import GeminiWebAdapter
 from adapters.deepseek import DeepSeekWebAdapter
-from adapters.claude import ClaudeWebAdapter
+
 
 _ADAPTERS: Dict[str, BaseWebAdapter] = {
     "deepseek": DeepSeekWebAdapter(),
     "gemini": GeminiWebAdapter(),
-    "claude": ClaudeWebAdapter(),
 }
 
-_PROVIDER_CYCLE = ["deepseek", "gemini", "claude"]
+_PROVIDER_CYCLE = ["deepseek", "gemini"]
 
 def get_adapter(name: Optional[str] = None) -> BaseWebAdapter:
     """Returns the adapter instance for the specified provider name, defaulting to deepseek."""
@@ -26,8 +25,7 @@ def get_adapter(name: Optional[str] = None) -> BaseWebAdapter:
         return _ADAPTERS["deepseek"]
     if name_clean in ("g", "google", "ai_studio", "aistudio"):
         return _ADAPTERS["gemini"]
-    if name_clean in ("c", "anthropic", "claude-ai", "claude.ai"):
-        return _ADAPTERS["claude"]
+
     return _ADAPTERS.get(name_clean, _ADAPTERS["deepseek"])
 
 def list_available_adapters() -> List[str]:
@@ -94,7 +92,7 @@ __all__ = [
     "BaseWebAdapter",
     "GeminiWebAdapter",
     "DeepSeekWebAdapter",
-    "ClaudeWebAdapter",
+
     "get_adapter",
     "get_next_provider",
     "list_available_adapters",

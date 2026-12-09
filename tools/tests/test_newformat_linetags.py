@@ -7,7 +7,7 @@ for p in (ROOT, os.path.join(ROOT, "core")):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from adapters import claude, gemini  # noqa: E402
+from adapters import gemini  # noqa: E402
 from adapters.deepseek import DeepSeekWebAdapter  # noqa: E402
 from core import parser as P  # noqa: E402
 
@@ -20,7 +20,7 @@ def t(s):
 
 class TestLoneLineTags(unittest.TestCase):
     def _cleaners(self):
-        return [claude.clean_claude_payload, gemini.clean_response_payload,
+        return [gemini.clean_response_payload,
                 DeepSeekWebAdapter().clean_payload]
 
     def test_lone_line_tags_are_not_pure_thought(self):

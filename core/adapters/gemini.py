@@ -358,10 +358,16 @@ class GeminiWebAdapter(BaseWebAdapter):
     def paste_prompt(self, page, prompt_text: str, turn_marker: Optional[str] = None) -> bool:
         """Transfers the prompt into AI Studio's textarea. Tries fill() first (no clipboard, no OS focus needed); falls back to clipboard paste."""
         chat_box = self.get_chat_box(page)
-        chat_box.click(force=True)
-        time.sleep(0.1)
 
-        # Preferred path: write straight into the textarea. Needs no window focus.
+        # Preferred path: write straight into the textarea. No click (a Playwright click makes
+        # Chrome raise its window); a JS focus does not raise it, and fill() needs no focus.
+        try:
+            page.evaluate("""() => {
+                const el = document.querySelector('ms-prompt-box textarea, textarea');
+                if (el) el.focus({ preventScroll: true });
+            }""")
+        except Exception:
+            pass
         try:
             chat_box.fill(prompt_text)
             time.sleep(0.1)
@@ -378,6 +384,13 @@ class GeminiWebAdapter(BaseWebAdapter):
         try:
             import debuglog as _dl
             _dl.log("PASTE-PATH", "fill failed, using clipboard")
+        except Exception:
+            pass
+
+        # Fallback only: a real click is needed for the clipboard paste.
+        try:
+            chat_box.click(force=True)
+            time.sleep(0.1)
         except Exception:
             pass
 

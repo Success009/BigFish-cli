@@ -320,6 +320,7 @@ def resume_session():
     from rich.markup import escape
     
     trash = []
+    meta_cache = None   # session files are read once and again only after delete, undo or rename
     selected_idx = 0
     scroll_offset = 0
     search_query = ""
@@ -425,24 +426,21 @@ def resume_session():
             get_key()
 
     while True:
-        all_meta = []
-        all_files = [f for f in os.listdir(SESSION_DIR) if f.endswith('.json')]
-        for filename in all_files:
-            filepath = os.path.join(SESSION_DIR, filename)
-            try:
-                with open(filepath, 'r') as f:
-                    data = json.load(f)
-                ts = data.get("timestamp")
-                if not ts:
-                    ts = os.path.getmtime(filepath)
-                all_meta.append((filename, ts, data))
-            except:
-                try: ts = os.path.getmtime(filepath)
-                except: ts = 0
-                all_meta.append((filename, ts, None))
-        
-        # Sort by creation timestamp ascending (exact original order)
-        all_meta.sort(key=lambda x: x[1])
+        if meta_cache is None:
+            meta_cache = []
+            for filename in [f for f in os.listdir(SESSION_DIR) if f.endswith('.json')]:
+                filepath = os.path.join(SESSION_DIR, filename)
+                try:
+                    with open(filepath, 'r') as f:
+                        data = json.load(f)
+                    ts = data.get("timestamp") or os.path.getmtime(filepath)
+                    meta_cache.append((filename, ts, data))
+                except Exception:
+                    try: ts = os.path.getmtime(filepath)
+                    except Exception: ts = 0
+                    meta_cache.append((filename, ts, None))
+            meta_cache.sort(key=lambda x: x[1])
+        all_meta = meta_cache
         
         # Apply search filter if active
         if search_query:
@@ -677,6 +675,7 @@ def resume_session():
                         if cfg.get("last_active_session") == filename:
                             save_cli_config({"last_active_session": None})
                         status_msg = f"✔ Moved '{filename}' to trash."
+                        meta_cache = None
                         status_color = "bold green"
                     except Exception as e:
                         status_msg = f"ERROR: Delete failed. {e}"
@@ -691,6 +690,7 @@ def resume_session():
                 try:
                     os.rename(item['trash_path'], item['original_path'])
                     status_msg = f"✔ Restored session: {os.path.basename(item['original_path'])}"
+                    meta_cache = None
                     status_color = "bold green"
                 except Exception as e:
                     status_msg = f"ERROR: Restore failed. {e}"
@@ -739,6 +739,7 @@ def resume_session():
                             if cfg.get("last_active_session") == filename:
                                 save_cli_config({"last_active_session": new_filename})
                             status_msg = f"✔ Renamed '{filename}' to '{new_filename}'"
+                            meta_cache = None
                             status_color = "bold green"
                         except Exception as e:
                             status_msg = f"ERROR: Rename failed. {e}"

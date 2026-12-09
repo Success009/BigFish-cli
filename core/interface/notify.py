@@ -151,6 +151,8 @@ def probe_focus():
     """Raw facts about the active window, or None if X11 tools are unavailable."""
     if not shutil.which("xdotool") or not os.environ.get("DISPLAY"):
         return None
+    if os.environ.get("XDG_SESSION_TYPE") == "wayland":
+        return None  # xdotool cannot see native Wayland windows: focus is unknown, so never notify
     active = _run(["xdotool", "getactivewindow"])
     apid = _run(["xdotool", "getwindowpid", active]) if active else ""
     return {

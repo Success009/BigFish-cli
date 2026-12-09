@@ -55,7 +55,7 @@ ANSI_SEQUENCES['\x1b[27;6;13~'] = (Keys.Escape, Keys.ControlM)  # Ctrl+Shift+Ent
 class SlashCommandCompleter(Completer):
     def __init__(self):
         # Slash commands with autocomplete support
-        self.commands = ['/new', '/resume', '/continue', '/next', '/transfer', '/fork', '/model', '/tokens', '/speech', '/exit', '/help', '/remind', '/jobs', '/kill', '/name', '/autotransfer', '/sound', '/subs', '/skill']
+        self.commands = ['/new', '/resume', '/continue', '/next', '/transfer', '/fork', '/model', '/tokens', '/speech', '/exit', '/help', '/remind', '/jobs', '/kill', '/name', '/autotransfer', '/sound', '/subs', '/skill', '/sudo']
     def get_completions(self, document, complete_event):
         text = document.text_before_cursor
         if text.lower().startswith('/skill '):
@@ -76,6 +76,23 @@ class SlashCommandCompleter(Completer):
                     if n.lower().startswith(word.lower()):
                         meta = skills_cmd.describe(n) if n in known else 'keyword'
                         yield Completion(n, start_position=-len(word), display_meta=meta)
+            except Exception:
+                pass
+            return
+        if text.lower().startswith(('/model ', '/agent ')):
+            try:
+                import adapters
+                toks = text.split(' ')
+                if len(toks) == 2:
+                    opts = adapters.list_available_adapters()
+                elif len(toks) == 3:
+                    opts = ['new', 'transfer']
+                else:
+                    opts = []
+                word = toks[-1]
+                for n in opts:
+                    if n.startswith(word.lower()):
+                        yield Completion(n, start_position=-len(word))
             except Exception:
                 pass
             return
@@ -202,7 +219,7 @@ def _(event):
                 audio.speak(LAST_AGENT_REPLY)
             else:
                 run_in_terminal(lambda: console.print("[dim]No reply to read yet.[/dim]"))
-    elif text.lower().startswith('/skill') and ' ' in buff.document.text_before_cursor:
+    elif text.lower().startswith(('/skill', '/model', '/agent')) and ' ' in buff.document.text_before_cursor:
         if buff.complete_state:
             buff.complete_next()
         else:
@@ -633,7 +650,7 @@ def show_help():
 /new        - Start a fresh chat session
 
 /continue   - Pick up and resume from the last response / previous execution state
-/model [name]- Switch active agent (d=deepseek, g=gemini, c=claude) with full context handover
+/model [name]- Switch active agent (d=deepseek, g=gemini) with full context handover
 /transfer [N] [prompt] - Migrate to account N (or least-used) with context handover, then run your prompt
 /fork [N] [prompt]     - Copy this session to fork-<name> on account N (or least-used) and continue there; original stays untouched
 /tokens     - Token usage for the active provider: every profile, today, lifetime, limits
@@ -644,6 +661,7 @@ def show_help():
 /speech     - Toggle AI auto-voice ON/OFF (Saved)
 /remind [message] - Send the core system prompt to the AI to re-align it; your message is sent with it
 /skill      - List skills. /skill NAME [prompt] sends one, /skill view NAME reads it, /skill disable NAME turns it off (Tab completes)
+/sudo [password] - Save the sudo password (/sudo clear removes it)
 /jobs       - List all active background servers and processes
 /subs [stop|clean|clean all] - List sub-agents; stop cancels all running ones, clean removes leftovers
 /kill [id]  - Manually terminate a background job (e.g. /kill job_1a2b3c)

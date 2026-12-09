@@ -7,7 +7,7 @@ for p in (ROOT, os.path.join(ROOT, "core")):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from adapters import claude, gemini  # noqa: E402
+from adapters import gemini  # noqa: E402
 from adapters.deepseek import DeepSeekWebAdapter  # noqa: E402
 from subagents import runner as R, contracts as C  # noqa: E402
 
@@ -25,7 +25,7 @@ SAY_DONE = t("{say}Done.{/say}") + "\n__DONE__"
 
 class TestCleanersKeepWholeReply(unittest.TestCase):
     def _cleaners(self):
-        return [claude.clean_claude_payload, gemini.clean_response_payload,
+        return [gemini.clean_response_payload,
                 DeepSeekWebAdapter().clean_payload]
 
     def test_write_body_with_old_tag_line_survives(self):

@@ -299,30 +299,7 @@ class FakeChatBox:
         pass
 
 
-class TestClaudeChips(unittest.TestCase):
-    def _adapter(self):
-        from adapters.claude import ClaudeWebAdapter
-        a = ClaudeWebAdapter.__new__(ClaudeWebAdapter)
-        return a
 
-    def test_user_chips_not_removed(self):
-        a = self._adapter()
-        a._count_attachments = lambda page: 2
-        page = mock.MagicMock()
-        a._clear_composer(page, FakeChatBox())
-        page.evaluate.assert_not_called()
-        page.keyboard.press.assert_not_called()
-
-    def test_own_chip_is_removed(self):
-        a = self._adapter()
-        a._own_chip = True
-        counts = iter([1, 1, 0, 0])
-        a._count_attachments = lambda page: next(counts, 0)
-        page = mock.MagicMock()
-        page.evaluate.return_value = True
-        a._clear_composer(page, FakeChatBox())
-        self.assertTrue(page.evaluate.called)
-        self.assertFalse(a._own_chip)
 
 
 if __name__ == "__main__":

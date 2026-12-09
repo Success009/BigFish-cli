@@ -132,15 +132,16 @@ def _inject_sudo(command):
         # If both vault reading and the failsafe credential verify step fail, prompt the user as a last resort
         if not pwd or not verify_sudo(pwd):
             while True:
-                console.print("\n[bold yellow]🔐 Sudo privileges requested. Authentication required.[/bold yellow]")
-                pwd = getpass.getpass("Enter sudo password (will be permanently saved securely): ")
-
+                try:
+                    pwd = getpass.getpass("Sudo password: ")
+                except (EOFError, KeyboardInterrupt):
+                    return command
+                if not pwd:
+                    return command   # empty entry cancels; the command runs unelevated and fails normally
                 if verify_sudo(pwd):
                     save_sudo(pwd)
-                    console.print("[bold green]✔ Password verified and vault secured. Resuming...[/bold green]")
                     break
-                else:
-                    console.print("[bold red]❌ Incorrect password. Please try again.[/bold red]")
+                console.print("[red]Wrong password.[/red]")
 
         clean_cmd = command.strip()[5:]
         import shlex
