@@ -33,6 +33,7 @@ def pick_profile(profiles: Iterable[str], in_use: Iterable[str], provider: str, 
     tk = _tokens()
     now = time.time() if now_ts is None else now_ts
     taken = set(in_use)
+
     free: List[str] = [p for p in profiles if p not in taken]
     if not free:
         raise PickError("no free profile: all %d are in use by running sub-agents" % len(profiles))

@@ -113,6 +113,8 @@ def _run_subagent_tool(mgr, tool, params):
         return f"ERROR: {e}"
 
 def main():
+    import instance
+    instance.register()  # own slot + own Chrome debug port, so several bf can run at once
     dlog.init()
     dlog.log("INIT", "BigFish CLI started")
     try:
@@ -166,7 +168,8 @@ def main():
     
     try:
         # Determine the most recently modified active conversation matching active_provider to auto-resume
-        latest_filename = get_latest_session(provider=active_provider)
+        # another running instance may own the latest chat: start a fresh one instead of resuming it twice
+        latest_filename = None if instance.others() else get_latest_session(provider=active_provider)
         url, filename, preview, loaded_history, loaded_cwd, loaded_email, loaded_profile_dir = None, None, None, list(), os.getcwd(), "Unknown Profile", "Default"
         
         if latest_filename:
@@ -195,6 +198,11 @@ def main():
             # Fallback to standard startup if no session file exists
             current_active_profile_dir = get_current_chrome_profile_dir()
             initial_url = adapter.default_url if os.name != 'nt' else None
+            _held = instance.claimed_by_others()
+            if current_active_profile_dir in _held:
+                _alt = tokens.get_least_used_profile(get_all_available_profiles(), current_active_profile_dir, provider=active_provider)
+                if _alt and _alt not in _held:
+                    current_active_profile_dir = _alt
         
         # Try connecting to an already-running Chrome first (preserves state after transfers/restarts)
         controller = None
@@ -237,7 +245,7 @@ def main():
                 with ui.get_spinner("Loading chat URL in browser..."):
                     controller.load_chat(initial_url)
             
-        ui.show_status("Agent is ready. Type /help for commands.")
+        ui.show_status("Agent is ready. Type /help for commands." + (f" (instance {instance.slot() + 1}, Chrome port {instance.port()})" if instance.others() or instance.slot() else ""))
         try:
             sub_mgr = _start_subagents(current_active_profile_dir)
             ui.show_status("Sub-agents ready (/subs to list, /subs stop to cancel all).")
@@ -588,6 +596,9 @@ def main():
                         next_profile_dir = None
                         if arg:
                             _sel = profile_ids.resolve(arg, get_chrome_user_data_dir())
+                            if _sel in instance.claimed_by_others():
+                                ui.show_error(f"{profile_label_for_dir(_sel)} is in use by another running instance.")
+                                continue
                             if _sel and _sel in available_profiles:
                                 next_profile_dir = _sel
                             else:
@@ -598,7 +609,12 @@ def main():
                                 curr_idx = available_profiles.index(current_active_profile_dir)
                             except ValueError:
                                 curr_idx = 0
+                            _held_now = instance.claimed_by_others()
                             next_idx = (curr_idx + 1) % len(available_profiles)
+                            for _k in range(len(available_profiles)):
+                                if available_profiles[next_idx] not in _held_now:
+                                    break
+                                next_idx = (next_idx + 1) % len(available_profiles)
                             next_profile_dir = available_profiles[next_idx]
 
                         target_email = "Unknown Email"
@@ -710,6 +726,9 @@ def main():
                             _tprompt = arg.strip()
                         if _tsel:
                             _sel = profile_ids.resolve(_tsel, get_chrome_user_data_dir())
+                            if _sel in instance.claimed_by_others():
+                                ui.show_error(f"{profile_label_for_dir(_sel)} is in use by another running instance.")
+                                continue
                             if _sel and _sel in available_profiles:
                                 next_profile_dir = _sel
                             else:

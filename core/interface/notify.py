@@ -122,7 +122,12 @@ def chrome_pid():
     """Main Chrome process that owns the debug port (not renderers/helpers/sh)."""
     for line in _run(["ps", "-eo", "pid,args"]).splitlines():
         parts = line.strip().split(None, 1)
-        if len(parts) < 2 or CHROME_PORT_FLAG not in parts[1]:
+        try:
+            import instance
+            _flag = "remote-debugging-port=%d" % instance.port()  # this instance's own Chrome
+        except Exception:
+            _flag = CHROME_PORT_FLAG
+        if len(parts) < 2 or _flag not in parts[1]:
             continue
         args = parts[1]
         if "--type=" in args or args.startswith("/bin/sh") or args.startswith("sh "):

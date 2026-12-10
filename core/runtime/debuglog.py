@@ -13,6 +13,14 @@ def _ensure_dir():
 
 def init():
     """Keep the previous log as .prev, then start fresh for this instance."""
+    global _LOG_PATH
+    try:
+        import instance
+        if instance.slot():
+            # other running instances get their own log so they never overwrite each other's
+            _LOG_PATH = os.path.join(paths.DATA_DIR, ".bigfish_debug.%d.log" % instance.slot())
+    except Exception:
+        pass
     _ensure_dir()
     with _lock:
         try:

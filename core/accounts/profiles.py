@@ -41,7 +41,8 @@ def get_running_chrome_profile_dir():
     """Detects which Chrome profile directory is currently running on the remote debugging port."""
     try:
         if os.name != 'nt':
-            out = subprocess.check_output("ps aux | grep 'remote-debugging-port=9222' | grep 'profile-directory'", shell=True, text=True, stdin=subprocess.DEVNULL)
+            import instance
+            out = subprocess.check_output("ps aux | grep 'remote-debugging-port=%d' | grep 'profile-directory'" % instance.port(), shell=True, text=True, stdin=subprocess.DEVNULL)
             match = re.search(r'--profile-directory=(?:"([^"]+)"|([^\s]+))', out)
             if match:
                 return match.group(1) or match.group(2)

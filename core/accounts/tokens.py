@@ -71,6 +71,55 @@ def save_ledger(data, ledger_file=None):
                 pass
         raise
 
+# ---- Ledger lock: several CLI instances share one ledger file (read-modify-write must not interleave) ----
+import threading
+import functools
+try:
+    import fcntl
+except ImportError:  # Windows: thread lock only
+    fcntl = None
+
+
+class _LedgerLockCls:
+    _rlock = threading.RLock()
+    _depth = 0
+    _fd = None
+
+    def __enter__(self):
+        self._rlock.acquire()
+        if _LedgerLockCls._depth == 0 and fcntl:
+            try:
+                os.makedirs(paths.DATA_DIR, exist_ok=True)
+                _LedgerLockCls._fd = open(DEFAULT_LEDGER_FILE + ".lock", "a+")
+                fcntl.flock(_LedgerLockCls._fd, fcntl.LOCK_EX)
+            except Exception:
+                _LedgerLockCls._fd = None
+        _LedgerLockCls._depth += 1
+        return self
+
+    def __exit__(self, *a):
+        _LedgerLockCls._depth -= 1
+        if _LedgerLockCls._depth == 0 and _LedgerLockCls._fd:
+            try:
+                fcntl.flock(_LedgerLockCls._fd, fcntl.LOCK_UN)
+                _LedgerLockCls._fd.close()
+            except Exception:
+                pass
+            _LedgerLockCls._fd = None
+        self._rlock.release()
+
+
+_LEDGER_LOCK = _LedgerLockCls()
+
+
+def _with_ledger_lock(fn):
+    @functools.wraps(fn)
+    def wrapper(*a, **k):
+        with _LEDGER_LOCK:
+            return fn(*a, **k)
+    return wrapper
+
+
 def init_profile_entry(email=""):
     """
     Creates a new blank profile tracking entry conforming to the ledger schema.
@@ -119,6 +168,7 @@ def get_profile_email_from_local_state(profile_dir, user_data_dir=None):
         pass
     return ""
 
+@_with_ledger_lock
 def record_turn_tokens(profile_dir, prompt_tokens, response_tokens, email="", ledger_file=None, provider="gemini"):
     """
     Records input and output token consumption for a single turn in the ledger,
@@ -224,6 +274,7 @@ def _bucket_key(profile_dir, provider):
     return prov, profile_dir
 
 
+@_with_ledger_lock
 def mark_rate_limited(profile_dir, provider, window_seconds=RATE_LIMIT_WINDOW_SECONDS,
                       reason="", ledger_file=None, now_ts=None):
     """
@@ -249,6 +300,7 @@ def mark_rate_limited(profile_dir, provider, window_seconds=RATE_LIMIT_WINDOW_SE
     return entry["rate_limited_until"]
 
 
+@_with_ledger_lock
 def clear_rate_limit(profile_dir, provider, ledger_file=None):
     """Manually clears a stored limit for one provider on one profile."""
     prov, key = _bucket_key(profile_dir, provider)
@@ -289,6 +341,13 @@ def get_least_used_profile(available_profiles, current_profile, ledger=None, led
     Without `provider`, the legacy Gemini-mirror behaviour is unchanged.
     """
     candidates = [p for p in available_profiles if p != current_profile]
+    # Never hand out an account another running instance holds right now.
+    try:
+        import instance as _inst
+        _held = set(_inst.claimed_by_others())
+    except Exception:
+        _held = set()
+    candidates = [p for p in candidates if p not in _held]
     if not candidates:
         return current_profile if available_profiles else None
 

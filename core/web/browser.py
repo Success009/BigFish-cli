@@ -46,7 +46,10 @@ class WebAgentController:
     Centralizes browser lifecycle, remote debugging connection, and tab management,
     while delegating site-specific DOM parsing, packet streaming, and error detection to adapters.
     """
-    def __init__(self, cdp_url="http://127.0.0.1:9222", provider="deepseek"):
+    def __init__(self, cdp_url=None, provider="deepseek"):
+        if not cdp_url:
+            import instance as _inst
+            cdp_url = "http://127.0.0.1:%d" % _inst.port()  # this instance's own Chrome port
         self.cdp_url = cdp_url
         self.provider = provider
         self.adapter = adapters.get_adapter(provider)
@@ -784,5 +787,5 @@ class AIStudioController(WebAgentController):
     Backward-compatible subclass for Google AI Studio controller.
     Preserves 100% of the historical API surface for existing tests and scripts.
     """
-    def __init__(self, cdp_url="http://127.0.0.1:9222"):
+    def __init__(self, cdp_url=None):
         super().__init__(cdp_url=cdp_url, provider="gemini")
